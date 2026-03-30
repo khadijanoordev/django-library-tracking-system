@@ -5,13 +5,14 @@ from .serializers import AuthorSerializer, BookSerializer, MemberSerializer, Loa
 from rest_framework.decorators import action
 from django.utils import timezone
 from .tasks import send_loan_notification
+from datetime import timedelta, date
 
 class AuthorViewSet(viewsets.ModelViewSet):
     queryset = Author.objects.all()
     serializer_class = AuthorSerializer
 
 class BookViewSet(viewsets.ModelViewSet):
-    queryset = Book.objects.all()
+    queryset = Book.objects.select_related('author').all()
     serializer_class = BookSerializer
 
     @action(detail=True, methods=['post'])
@@ -52,3 +53,33 @@ class MemberViewSet(viewsets.ModelViewSet):
 class LoanViewSet(viewsets.ModelViewSet):
     queryset = Loan.objects.all()
     serializer_class = LoanSerializer
+
+    @action(detail=True, methods=['post'])
+    def extend_due_date(self, request, pk=None):
+        loan = self.get_object()
+        
+        if loan.is_returned:
+            return Response({'error': 'Cannot extend due date for a returned book.'}, status=status.HTTP_400_BAD_REQUEST)
+        if loan.due_date < date.today():
+            return Response({'error': 'Cannot extend due date for an overdue loan.'}, status=status.HTTP_400_BAD_REQUEST)
+    
+        additional_days = request.data.get('additional_days')
+        if additional_days is None:
+            return Response({'error': 'Additional days is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            additional_days = int(additional_days)
+            if additional_days <= 0:
+                raise ValueError
+            
+        except (ValueError, TypeError):
+            return Response({'error': 'Additional days must be positive integer.'}, status=status.HTTP_400_BAD_REQUEST)
+
+
+        loan.due_date = loan.due_date + timedelta(days=additional_days)
+        loan.save()
+        
+        serializer = self.get_serializer()
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+
